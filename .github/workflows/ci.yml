@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Check & test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 22]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dev dependencies (react / react-dom for render tests)
+        run: npm install --no-audit --no-fund
+
+      - name: Static checks (JSON, syntax, manifest, Spicetify bundle, CSS classes)
+        run: npm run check
+
+      - name: Run tests (counting engine + dashboard render smoke tests)
+        run: npm test

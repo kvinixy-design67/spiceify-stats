@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Spiceify Stats",
+    "description": "Spotify-Wrapped-style listening statistics dashboard that counts your plays per song, album and artist.",
+    "preview": "preview.png",
+    "readme": "README.md",
+    "tags": ["statistics", "wrapped", "listening-history", "dashboard"]
+  },
+  {
+    "name": "Spiceify Stats Listener",
+    "description": "Background listener for the Spiceify Stats dashboard: counts a play per song, album and artist at 30 seconds or 50% of a track.",
+    "preview": "preview.png",
+    "main": "extension/spiceify-stats.js",
+    "readme": "README.md",
+    "tags": ["statistics", "listening-history", "scrobbler"]
+  }
+]
