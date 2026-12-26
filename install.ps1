@@ -1,11 +1,13 @@
-# Spiceify Stats - installer for Windows (PowerShell 5.1+ / PowerShell 7+).
+# Spiceify Stats + Spiceify Crossfade - installer for Windows (PowerShell 5.1+ / PowerShell 7+).
 #
-# Copies the background listener extension and the Custom App into your
-# Spicetify config folder, registers both in the Spicetify config and applies
-# the changes.
+# Copies the background listener extension, the Custom App dashboard and the
+# standalone Crossfade extension into your Spicetify config folder, registers
+# them in the Spicetify config and applies the changes.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -StatsOnly
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -CrossfadeOnly
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1 -ConfigDir "D:\spicetify"
 #
 # Config dir resolution (matches Spicetify CLI):
@@ -14,10 +16,19 @@
 #   3. %APPDATA%\spicetify
 
 param(
-  [string]$ConfigDir = ""
+  [string]$ConfigDir = "",
+  [switch]$StatsOnly,
+  [switch]$CrossfadeOnly
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($StatsOnly -and $CrossfadeOnly) {
+  Write-Host "error: use either -StatsOnly or -CrossfadeOnly, not both." -ForegroundColor Red
+  exit 2
+}
+$InstallStats = -not $CrossfadeOnly
+$InstallCrossfade = -not $StatsOnly
 
 $RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -29,13 +40,19 @@ if (-not $ConfigDir -or $ConfigDir.Trim() -eq "") {
   }
 }
 
-$ExtSrc = Join-Path $RepoDir "extension\spiceify-stats.js"
+$StatsExtSrc = Join-Path $RepoDir "extension\spiceify-stats.js"
 $AppSrc = Join-Path $RepoDir "custom-app"
+$CrossfadeSrc = Join-Path $RepoDir "crossfade\spiceify-crossfade.js"
 $ExtDst = Join-Path $ConfigDir "Extensions"
 $AppDst = Join-Path $ConfigDir "CustomApps\spiceify-stats"
 
-if (-not (Test-Path $ExtSrc) -or -not (Test-Path $AppSrc)) {
-  Write-Host "error: could not find the extension\ and custom-app\ folders next to this script." -ForegroundColor Red
+if ($InstallStats -and (-not (Test-Path $StatsExtSrc) -or -not (Test-Path $AppSrc))) {
+  Write-Host "error: could not find extension\spiceify-stats.js and custom-app\ next to this script." -ForegroundColor Red
+  Write-Host "       Run the script from a clone/download of the spiceify-stats repo."
+  exit 1
+}
+if ($InstallCrossfade -and -not (Test-Path $CrossfadeSrc)) {
+  Write-Host "error: could not find crossfade\spiceify-crossfade.js next to this script." -ForegroundColor Red
   Write-Host "       Run the script from a clone/download of the spiceify-stats repo."
   exit 1
 }
@@ -54,30 +71,52 @@ function Invoke-Spicetify {
   }
 }
 
-Write-Host "==> Installing Spiceify Stats into $ConfigDir"
-
+Write-Host "==> Installing into $ConfigDir"
 New-Item -ItemType Directory -Force -Path $ExtDst | Out-Null
-New-Item -ItemType Directory -Force -Path $AppDst | Out-Null
-Copy-Item -Force $ExtSrc (Join-Path $ExtDst "spiceify-stats.js")
 
-foreach ($f in @("index.js", "UI.js", "Tabs.js", "App.js", "manifest.json", "style.css")) {
-  Copy-Item -Force (Join-Path $AppSrc $f) (Join-Path $AppDst $f)
+if ($InstallStats) {
+  New-Item -ItemType Directory -Force -Path $AppDst | Out-Null
+  Copy-Item -Force $StatsExtSrc (Join-Path $ExtDst "spiceify-stats.js")
+  foreach ($f in @("index.js", "UI.js", "Tabs.js", "App.js", "manifest.json", "style.css")) {
+    Copy-Item -Force (Join-Path $AppSrc $f) (Join-Path $AppDst $f)
+  }
+  Write-Host "==> Registering Spiceify Stats (listener extension + custom app)"
+  Invoke-Spicetify @("config", "extensions", "spiceify-stats.js")
+  Invoke-Spicetify @("config", "custom_apps", "spiceify-stats")
 }
 
-Write-Host "==> Registering extension + custom app"
-Invoke-Spicetify @("config", "extensions", "spiceify-stats.js")
-Invoke-Spicetify @("config", "custom_apps", "spiceify-stats")
+if ($InstallCrossfade) {
+  Copy-Item -Force $CrossfadeSrc (Join-Path $ExtDst "spiceify-crossfade.js")
+  Write-Host "==> Registering Spiceify Crossfade (extension)"
+  Invoke-Spicetify @("config", "extensions", "spiceify-crossfade.js")
+}
 
 Write-Host "==> Applying Spicetify changes"
 Invoke-Spicetify @("apply")
 
 Write-Host ""
-Write-Host "Spiceify Stats is installed." -ForegroundColor Green
-Write-Host "  - If Spotify was already open, quit and reopen it, then click 'Spiceify Stats' in the left sidebar."
-Write-Host "  - Play music for 30+ seconds per track; plays are counted automatically."
-Write-Host "  - Right-click any track/album/artist -> 'Spicetify Stats: how many times have I listened?'"
+Write-Host "Done. Installed:" -ForegroundColor Green
+if ($InstallStats) {
+  Write-Host "  - Spiceify Stats: click 'Spiceify Stats' in the left sidebar; plays count automatically after 30s (or 50% of short tracks)."
+}
+if ($InstallCrossfade) {
+  Write-Host "  - Spiceify Crossfade: click the crossfade button in the playbar (right side) to pick overlap length and options."
+}
+Write-Host "  - If Spotify was already open, quit and reopen it to load the changes."
 Write-Host ""
 Write-Host "Uninstall:"
-Write-Host "  spicetify config extensions spiceify-stats.js- custom_apps spiceify-stats-"
+if ($InstallStats) {
+  Write-Host "  spicetify config extensions spiceify-stats.js-"
+  Write-Host "  spicetify config custom_apps spiceify-stats-"
+}
+if ($InstallCrossfade) {
+  Write-Host "  spicetify config extensions spiceify-crossfade.js-"
+}
 Write-Host "  spicetify apply"
-Write-Host "  Remove-Item -Recurse -Force (Join-Path '$ConfigDir' 'Extensions\spiceify-stats.js'), (Join-Path '$ConfigDir' 'CustomApps\spiceify-stats')"
+if ($InstallStats) {
+  Write-Host "  Remove-Item -Force (Join-Path '$ExtDst' 'spiceify-stats.js')"
+  Write-Host "  Remove-Item -Recurse -Force (Join-Path '$AppDst')"
+}
+if ($InstallCrossfade) {
+  Write-Host "  Remove-Item -Force (Join-Path '$ExtDst' 'spiceify-crossfade.js')"
+}

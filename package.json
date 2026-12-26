@@ -1,8 +1,8 @@
 {
   "name": "spiceify-stats",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Spicetify extension + custom app that counts how many times you listen to songs, albums and artists, with a Spotify-Wrapped-style statistics dashboard.",
+  "description": "Spicetify extensions for the official Spotify desktop client: Spiceify Stats (listening statistics listener + Wrapped-style dashboard custom app) and Spiceify Crossfade (Apple Music-style overlapping crossfade transitions).",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,8 +14,9 @@
   },
   "scripts": {
     "check": "node scripts/check.js",
-    "test": "node test/counting.test.js && node test/render.test.js",
+    "test": "node test/counting.test.js && node test/crossfade.test.js && node test/render.test.js",
     "test:counting": "node test/counting.test.js",
+    "test:crossfade": "node test/crossfade.test.js",
     "test:render": "node test/render.test.js"
   },
   "devDependencies": {

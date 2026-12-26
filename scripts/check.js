@@ -4,6 +4,8 @@
  *
  *  - validates JSON files
  *  - syntax-checks every JS file with `node --check`
+ *  - validates the standalone crossfade extension (headers, native
+ *    SettingsAPI usage, no network calls, scf-* classes styled)
  *  - validates the custom app manifest (required keys, subfiles exist)
  *  - validates the Marketplace listing manifest (root manifest.json) and
  *    that its preview / readme / main files exist
@@ -12,6 +14,7 @@
  *    top-level `function render()` exists
  *  - cross-checks that every `ss-*` CSS class used by the app exists in
  *    custom-app/style.css (catches typos), and that style.css braces balance
+ *  - runs `bash -n` on install.sh when bash is available
  */
 
 "use strict";
@@ -58,15 +61,16 @@ function checkSyntax(rel) {
   }
 }
 
-console.log("\n[1/6] JSON files");
+console.log("\n[1/7] JSON files");
 for (const rel of ["package.json", "custom-app/manifest.json", "manifest.json"]) {
   const parsed = checkJson(rel);
   if (parsed) ok(rel + " is valid JSON");
 }
 
-console.log("\n[2/6] Source files");
+console.log("\n[2/7] Source files");
 const jsFiles = [
   "extension/spiceify-stats.js",
+  "crossfade/spiceify-crossfade.js",
   "custom-app/index.js",
   "custom-app/UI.js",
   "custom-app/Tabs.js",
@@ -83,7 +87,67 @@ for (const dir of ["test"]) {
 }
 for (const rel of jsFiles) checkSyntax(rel);
 
-console.log("\n[3/6] Custom app manifest (Spicetify runtime)");
+console.log("\n[3/7] Crossfade extension (crossfade/spiceify-crossfade.js)");
+try {
+  const src = read("crossfade/spiceify-crossfade.js");
+  for (const [label, re] of [
+    ["NAME header", /^\/\/ NAME: Spiceify Crossfade$/m],
+    ["AUTHOR header", /^\/\/ AUTHOR: .+$/m],
+    ["VERSION header", /^\/\/ VERSION: \d+\.\d+\.\d+$/m],
+    ["DESCRIPTION header", /^\/\/ DESCRIPTION: .+$/m]
+  ]) {
+    if (re.test(src)) ok("crossfade " + label + " present");
+    else fail("crossfade " + label + " is missing");
+  }
+
+  for (const token of [
+    "Spicetify.Platform.SettingsAPI",
+    "audioCrossfade",
+    "audioCrossfadeMs",
+    "getValue",
+    "setValue",
+    "SpicetifyCrossfade",
+    "spiceify:crossfade:v1",
+    "PlayerAPI",
+    "getQueue"
+  ]) {
+    if (src.includes(token)) ok("crossfade references " + token);
+    else fail("crossfade source no longer references " + token);
+  }
+
+  // The extension must stay local-only: no network APIs anywhere in its code.
+  const networkRe = /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|CosmosAsync)\b/g;
+  const networkHits = [...src.matchAll(networkRe)].map((m) => m[1]);
+  if (!networkHits.length) ok("crossfade makes no network calls");
+  else fail("crossfade should be local-only but references: " + [...new Set(networkHits)].join(", "));
+
+  // Classes used in markup / classList.toggle must be styled in STYLES.
+  const stylesStart = src.indexOf("const STYLES = `");
+  const stylesEnd = src.indexOf("`;", stylesStart);
+  if (stylesStart < 0 || stylesEnd < 0) throw new Error("STYLES template literal not found");
+  const styleBlock = src.slice(stylesStart, stylesEnd);
+  const styled = new Set();
+  for (const m of styleBlock.matchAll(/\.(scf-[a-z0-9-]+)/g)) styled.add(m[1]);
+  const used = new Set();
+  for (const m of src.matchAll(/class="([^"]+)"/g)) {
+    for (const c of m[1].split(/\s+/)) if (c.startsWith("scf-")) used.add(c);
+  }
+  for (const m of src.matchAll(/classList\.toggle\(\s*"(scf-[a-z0-9-]+)"/g)) used.add(m[1]);
+  const missing = [...used].filter((c) => !styled.has(c)).sort();
+  if (missing.length) fail("scf-* classes used but not styled in STYLES: " + missing.join(", "));
+  else ok("all " + used.size + " scf-* classes used by the UI are styled in STYLES");
+  const opens = (styleBlock.match(/\{/g) || []).length;
+  const closes = (styleBlock.match(/\}/g) || []).length;
+  if (opens === closes) ok("crossfade STYLES braces balance (" + opens + " blocks)");
+  else fail("crossfade STYLES braces do not balance: " + opens + " { vs " + closes + " }");
+
+  if (/\bwindow\.SpicetifyCrossfade\b|W\.SpicetifyCrossfade\b/.test(src)) ok("crossfade exposes window.SpicetifyCrossfade");
+  else fail("crossfade does not expose a window.SpicetifyCrossfade debug API");
+} catch (e) {
+  fail("crossfade check: " + e.message);
+}
+
+console.log("\n[4/7] Custom app manifest (Spicetify runtime)");
 const manifest = checkJson("custom-app/manifest.json");
 if (manifest) {
   for (const key of ["name", "icon", "active-icon"]) {
@@ -104,7 +168,7 @@ if (manifest) {
   }
 }
 
-console.log("\n[4/6] Marketplace listing (root manifest.json)");
+console.log("\n[5/7] Marketplace listing (root manifest.json)");
 const listing = checkJson("manifest.json");
 if (listing) {
   const entries = Array.isArray(listing) ? listing : [listing];
@@ -169,7 +233,7 @@ if (listing) {
   }
 }
 
-console.log("\n[5/6] Concatenated custom app bundle (as Spicetify builds it)");
+console.log("\n[6/7] Concatenated custom app bundle (as Spicetify builds it)");
 try {
   const indexFile = path.join(ROOT, "custom-app", "index.js");
   if (!fs.existsSync(indexFile)) throw new Error("custom-app/index.js is missing");
@@ -202,7 +266,7 @@ try {
   fail(e.message);
 }
 
-console.log("\n[6/6] CSS cross-check");
+console.log("\n[7/7] CSS cross-check + installer syntax");
 try {
   const css = read("custom-app/style.css");
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -229,6 +293,28 @@ try {
   if (unused.length) warn("classes in style.css not found in JS (may be intentional): " + unused.join(", "));
 } catch (e) {
   fail("CSS check: " + e.message);
+}
+
+try {
+  try {
+    execFileSync("bash", ["-n", "install.sh"], { cwd: ROOT, stdio: "pipe" });
+    ok("install.sh passes `bash -n`");
+  } catch (e) {
+    if (e && e.code === "ENOENT") warn("bash not available — skipped install.sh syntax check");
+    else fail("install.sh has a bash syntax error: " + String((e && e.stderr) || (e && e.message) || e).trim());
+  }
+  const installer = read("install.sh");
+  for (const name of ["spiceify-crossfade.js", "spiceify-stats.js"]) {
+    if (!installer.includes(name)) fail("install.sh does not mention " + name);
+    else ok("install.sh mentions " + name);
+  }
+  const ps1 = read("install.ps1");
+  for (const name of ["spiceify-crossfade.js", "spiceify-stats.js"]) {
+    if (!ps1.includes(name)) fail("install.ps1 does not mention " + name);
+    else ok("install.ps1 mentions " + name);
+  }
+} catch (e) {
+  fail("installer check: " + String((e && e.stderr) || (e && e.message) || e).trim());
 }
 
 console.log("");

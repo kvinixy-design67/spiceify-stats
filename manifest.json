@@ -13,5 +13,13 @@
     "main": "extension/spiceify-stats.js",
     "readme": "README.md",
     "tags": ["statistics", "listening-history", "scrobbler"]
+  },
+  {
+    "name": "Spiceify Crossfade",
+    "description": "Apple Music-style transitions for Spotify desktop: real overlapping crossfades using Spotify's native crossfade engine, with 1–12s overlap, early blending and gapless albums.",
+    "preview": "crossfade/preview.png",
+    "main": "crossfade/spiceify-crossfade.js",
+    "readme": "crossfade/README.md",
+    "tags": ["crossfade", "transitions", "smooth-transitions", "playback"]
   }
 ]

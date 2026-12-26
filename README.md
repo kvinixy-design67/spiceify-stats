@@ -4,13 +4,16 @@
 
 Spiceify Stats is a tiny, local-only **Spicetify extension + Custom App** that counts how many times you listen to every song, album and artist, then turns those counts into a dashboard with wrapped-style highlights.
 
+The repo also ships a second, standalone extension — **[Spiceify Crossfade](#spiceify-crossfade-)** — which brings Apple Music-style overlapping song transitions to Spotify desktop using Spotify's native crossfade engine.
+
 - 🔁 **Automatic listen counting** in the background — no buttons to press while you listen.
 - 🎵 **Counts per song, per album and per artist** (plus plays, skips and completed listens).
 - 📈 **Wrapped-style dashboard**: top songs / albums / artists, monthly activity chart, hour-of-day rhythm, weekday breakdown, streaks, best day, recent listens and a “personality” card you can copy and share.
 - 🖱️ **Right-click query**: right-click any track, album or artist → *“Spiceify Stats: how many times have I listened?”*
 - 📤 **Export / import JSON** backup, and a two-step **reset**.
 - 🔒 **100% local**: no account, no server, no network requests — everything lives in `localStorage` on your computer.
-- 🧪 **Tested** with zero-dependency Node tests covering the counting engine and server-rendered dashboard smoke tests.
+- ⚡ **Spiceify Crossfade** (bonus extension): real overlapping crossfades (1–12 s), early Apple Music-style blending, smart gapless albums and a playbar panel.
+- 🧪 **Tested** with zero-dependency Node tests covering both extensions plus server-rendered dashboard smoke tests (19 counting + 51 crossfade + 8 render tests).
 
 > Not affiliated with Spotify or Spicetify. For personal use with the official Spotify desktop app on Windows, macOS and Linux.
 
@@ -23,6 +26,7 @@ Spiceify Stats is a tiny, local-only **Spicetify extension + Custom App** that c
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Spiceify Crossfade](#spiceify-crossfade-)
 - [Data & privacy](#data--privacy)
 - [Project structure](#project-structure)
 - [How it works](#how-it-works)
@@ -93,6 +97,12 @@ Tabs:
 
 Use the **Period** selector in the header to switch between **All time** and any year with recorded plays.
 
+### Spiceify Crossfade
+
+![Spiceify Crossfade preview](crossfade/preview.png)
+
+*`crossfade/preview.png` — the standalone Crossfade extension: overlap concept, settings panel and playbar button.*
+
 ---
 
 ## How counting works
@@ -126,10 +136,11 @@ What gets recorded per counted play:
 
 ## Requirements
 
-- The **official Spotify desktop client** on Windows, macOS or Linux.
+- The **official Spotify desktop client** on Windows, macOS or Linux (Stats tested with Spotify 1.3.14.3042 + Spicetify CLI 2.46.7 on macOS).
 - The **Spicetify CLI** installed and working (`spicetify backup apply` works). See the [Spicetify getting-started guide](https://spicetify.app/docs/getting-started).
 - For the install scripts: nothing else.
 - For development/tests: **Node.js 18+** (only needed to run the repo checks/tests).
+- **Spiceify Crossfade** needs a Spotify build that exposes the native playback crossfade settings; if yours doesn't, the panel says so and the extension stays dormant.
 
 ---
 
@@ -142,24 +153,28 @@ What gets recorded per counted play:
 ```bash
 git clone https://github.com/kvinixy-design67/spiceify-stats.git
 cd spiceify-stats
-./install.sh
+./install.sh                 # Spiceify Stats + Spiceify Crossfade
+./install.sh --stats-only    # only Spiceify Stats
+./install.sh --crossfade-only # only the Crossfade extension
 ```
 
-The script copies the extension to `~/.config/spicetify/Extensions/spiceify-stats.js`, copies the custom app to `~/.config/spicetify/CustomApps/spiceify-stats/`, registers both, and runs `spicetify apply`.
+The script copies the listener extension to `~/.config/spicetify/Extensions/spiceify-stats.js`, copies the custom app to `~/.config/spicetify/CustomApps/spiceify-stats/`, registers both, and runs `spicetify apply`. By default it also copies `crossfade/spiceify-crossfade.js` to `~/.config/spicetify/Extensions/spiceify-crossfade.js` and registers it.
 
 **Windows (PowerShell):**
 
 ```powershell
 git clone https://github.com/kvinixy-design67/spiceify-stats.git
 cd spiceify-stats
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1                  # both
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -StatsOnly       # only Stats
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -CrossfadeOnly   # only Crossfade
 ```
 
 The script does the same using `%APPDATA%\spicetify`.
 
 Both scripts respect `SPICETIFY_CONFIG` if you have set a custom Spicetify config folder (`install.ps1` also accepts `-ConfigDir`).
 
-The scripts copy the files, register both components and run `spicetify apply`. `apply` patches Spotify's files while Spotify is running, so if it was already open, **quit and reopen Spotify** afterwards to load the new extension and app.
+The scripts copy the files, register the components and run `spicetify apply`. `apply` patches Spotify's files while Spotify is running, so if it was already open, **quit and reopen Spotify** afterwards to load the new extension and app.
 
 > On macOS, `spicetify apply` needs **App Management** permission for the app you run it from (System Settings → Privacy & Security → App Management). If your terminal isn't listed/allowed, Spicetify reports "Cannot write to Spotify's application files" — allow your terminal app there, reopen it and re-run `./install.sh`.
 
@@ -207,6 +222,34 @@ If you don't want to clone, download the repository ZIP, extract it and run the 
 
 > The custom app folder must be named `spiceify-stats` — Spicetify uses the folder name as the route (`/spiceify-stats`). The `custom-app/` folder in this repo is copied to `CustomApps/spiceify-stats/`.
 
+### Option C — Spicetify Marketplace (one click)
+
+In **Marketplace → Extensions**, this repo lists **Spiceify Stats Listener** and **Spiceify Crossfade**; both have one-click *Install* buttons. Marketplace doesn't install custom apps yet, so for the dashboard use Option A or B.
+
+### Option D — manual install of Spiceify Crossfade only
+
+1. Copy the extension:
+
+   ```bash
+   # macOS / Linux
+   cp crossfade/spiceify-crossfade.js ~/.config/spicetify/Extensions/spiceify-crossfade.js
+   ```
+
+   ```powershell
+   # Windows (PowerShell)
+   New-Item -ItemType Directory -Force "$env:APPDATA\spicetify\Extensions" | Out-Null
+   Copy-Item crossfade\spiceify-crossfade.js "$env:APPDATA\spicetify\Extensions\spiceify-crossfade.js"
+   ```
+
+2. Register and apply:
+
+   ```bash
+   spicetify config extensions spiceify-crossfade.js
+   spicetify apply
+   ```
+
+3. Restart Spotify → click **Spiceify Crossfade** in the playbar (right side). Full details are in [`crossfade/README.md`](crossfade/README.md).
+
 ---
 
 ## Usage
@@ -222,9 +265,33 @@ If you don't want to clone, download the repository ZIP, extract it and run the 
 
 ---
 
+## Spiceify Crossfade ⚡
+
+**Apple Music-style overlapping transitions for Spotify desktop, powered by Spotify's own native crossfade engine.** It lives in [`crossfade/`](crossfade/) and installs independently of the Stats extension.
+
+- **Real audio overlap** — writes Spotify's account-level native crossfade setting (the same one *Settings → Playback → Crossfade songs* uses) through `Spicetify.Platform.SettingsAPI.playback.audioCrossfade` / `.audioCrossfadeMs`.
+- **Transition length 1–12 s**, default **5 s**. On first run it adopts whatever native duration your account already has.
+- **Start blending early** (default on) — calls `Spicetify.Player.next()` once the current song is within its last `length` seconds, so Spotify's native engine mixes the outgoing and incoming songs. Turn it off to let Spotify blend at the natural end of each track instead.
+- **Keep albums gapless** (default on) — skips the early blend when the next queued song is from the same album (`PlayerAPI.getQueue()` → `queued[0] || nextUp[0]`), so albums stay seamless.
+- **Safe edges** — no early blend when paused, at the end of the queue, in repeat-one, for tracks shorter than `2 × length`, for non-track items (podcasts, ads), or after scrubbing into the last seconds; scrubbing back out re-arms it.
+- **Playbar button + panel** — a button (`Spiceify Crossfade — on · 5 s`) opens a panel built with `Spicetify.PopupModal` for the three switches, the length slider and a live status / error line.
+- **Debug API** — `window.SpicetifyCrossfade` (`getState()`, `getOptions()`, `setOptions()`, `applyNative()`, `checkNow()`, `openPanel()`, `stop()`), logging under `[Spiceify Crossfade]`.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `enabled` | `true` | Master switch. Writes native crossfade on/off; off stops early blending. |
+| `durationSec` | `5` (adopted on first run) | Overlap length in seconds, clamped to 1–12; written as `audioCrossfadeMs`. |
+| `earlyBlend` | `true` | Call `Player.next()` inside the last `durationSec` seconds for Apple Music-style overlap. |
+| `smartGapless` | `true` | Skip the early blend for consecutive tracks from the same album. |
+
+Read the full guide — behaviour table, panel, debug API, troubleshooting and uninstall — in **[`crossfade/README.md`](crossfade/README.md)**.
+
+---
+
 ## Data & privacy
 
 - Everything is stored **on your device** under the `localStorage` key **`spiceify:stats:v1`**, shared between the background extension and the custom app.
+- Spiceify Crossfade keeps its options on your device too, under **`spiceify:crossfade:v1`**. Its only external effect is writing Spotify's own native crossfade setting (on/off + length) through Spotify's SettingsAPI — the same account setting *Settings → Playback* edits, which is therefore shared with your phone and other Spotify clients.
 - No analytics, no telemetry, no network requests, no account.
 - The data is not synced between computers or Spotify accounts — use **Export / Import JSON** to move it.
 - Spotify updates / `spicetify restore` and reinstalling Spicetify don't touch `localStorage`; clearing Spotify's app data or resetting the app's storage will remove the stats, so keep a backup via Export if it matters to you.
@@ -245,16 +312,21 @@ spiceify-stats/
 │   ├── App.js                 # root component + `function render()` entry point
 │   ├── manifest.json          # Spicetify runtime manifest (name, icons, subfiles)
 │   └── style.css              # scoped styles using Spicetify theme variables
+├── crossfade/
+│   ├── spiceify-crossfade.js  # standalone Crossfade extension: native settings + early blend + panel
+│   ├── README.md              # standalone guide for the Crossfade extension
+│   └── preview.png            # Marketplace card image for Spiceify Crossfade
 ├── test/
 │   ├── counting.test.js       # zero-dependency playback simulation → counting rules + analytics
+│   ├── crossfade.test.js      # zero-dependency mocked Spicetify runtime → crossfade settings + engine + UI
 │   └── render.test.js         # React server-render smoke tests for every tab/state
 ├── scripts/
-│   └── check.js               # static checks (JSON, syntax, manifests, bundle, CSS classes)
+│   └── check.js               # static checks (JSON, syntax, crossfade source, manifests, bundle, CSS)
 ├── .github/workflows/ci.yml   # CI: checks + tests on Node 18 and 22
 ├── manifest.json              # Spicetify Marketplace listing (Apps + Extensions entries)
-├── preview.png                # Marketplace card image (rendered from the real dashboard)
-├── install.sh                 # macOS / Linux installer
-├── install.ps1                # Windows installer
+├── preview.png                # Spiceify Stats Marketplace card image (rendered from the real dashboard)
+├── install.sh                 # macOS / Linux installer (Stats + Crossfade, with --stats-only / --crossfade-only)
+├── install.ps1                # Windows installer (-StatsOnly / -CrossfadeOnly)
 ├── LICENSE                    # MIT
 └── package.json
 ```
@@ -288,21 +360,42 @@ Spotify desktop (Spicetify)
 - The `getProgress()` polling formula mirrors Spicetify's own wrapper (`(isPaused ? 0 : Date.now() - timestamp) + positionAsOfTimestamp`), and the wall-clock check (`delta > wall * 1.6 + 800ms`) rejects forward seeks while still counting correctly when timers are throttled in the background.
 - Tested against Spicetify's current source: the manifest keys (`subfiles`), the webpack wrapper template (`default: () => render`), the `ContextMenu.Item(name, onClick, shouldAdd, icon)` signature, `LocalStorage` wrapper, and the `Player`/`PlayerState` shapes.
 
+### Spiceify Crossfade
+
+```
+Spotify desktop (Spicetify)
+│
+└─ crossfade/spiceify-crossfade.js
+      • SettingsAPI.playback.audioCrossfade / .audioCrossfadeMs  ← getValue() / setValue()
+          (same RPC-backed objects as Settings → Playback → Crossfade songs)
+      • on/off + 1–12 s length persisted in localStorage["spiceify:crossfade:v1"]
+      • watches Player (200 ms poll + onprogress): when remaining ≤ length seconds
+          and queue / repeat / same-album / seek guards allow → Player.next()
+      • playbar button + PopupModal panel + window.SpicetifyCrossfade debug API
+```
+
+- Native crossfade is **not** simulated with volume ramps: the extension flips Spotify's own account-level crossfade setting and uses the engine Spotify already ships. `audioCrossfadeMs.setValue(ms)` runs before `audioCrossfade.setValue(true)`, and disabling writes only `audioCrossfade.setValue(false)`.
+- `Player.next()` inside the last seconds is what turns the native engine into an Apple Music-style overlap: the outgoing song fades while the incoming song is already playing. Calling it early once per track, never while paused and never after a seek into the final seconds, avoids surprise skips.
+- Queue lookahead uses `Platform.PlayerAPI.getQueue()` → `{ current, queued, nextUp }` (falling back to `Platform.PlayerAPI._queue._queueState`, then `Spicetify.Queue.nextTracks` if a wrapper exposes it). `queued[0]` wins over `nextUp[0]`; album URIs come from `album.uri`, `metadata.album_uri` and `contextTrack.metadata.album_uri`.
+- Availability is detected by the presence of the two playback settings objects (no undocumented feature flags), with retries at startup and clear error states in the panel.
+
 ---
 
 ## Development & testing
 
 ```bash
 npm install     # only devDependencies: react + react-dom (for the render smoke test)
-npm run check   # JSON, JS syntax, manifest, Spicetify-style concatenated bundle, CSS cross-check
-npm test        # counting engine simulation + dashboard SSR render tests
+npm run check   # JSON, JS syntax, crossfade source, manifests, Spicetify-style concatenated bundle, CSS cross-check, installers
+npm test        # counting engine + crossfade engine + dashboard SSR render tests
 ```
 
-- `npm run test:counting` runs **without any dependencies** and needs no `npm install`.
+- `npm run test:counting` (19 tests) and `npm run test:crossfade` (51 tests) run **without any dependencies** and need no `npm install`.
 - `npm run test:render` server-renders the real bundle with React 18 for every tab in populated / empty / year-view / listener-inactive states and fails on any React warning.
 - The counting tests drive the actual extension source in a Node VM with a fake clock/timers and a mocked `Spicetify.Player` whose `getProgress()` uses the same formula as Spicetify, then feed the resulting state into the custom app's analytics to verify dashboard numbers end-to-end.
+- The crossfade tests load the real `crossfade/spiceify-crossfade.js` into a VM with a mocked Spicetify runtime: a fake native playback-settings backend (call-order log, read/write failure injection, deferred reads and writes for race testing, unavailable mode), a fake player + queue with auto-advance, a controlled clock/timer queue, and a tiny DOM stub for the playbar button and panel. They cover helper clamping/normalization, startup adoption/restore, native write ordering and in-flight read/write races, runtime `setValue` failures (`lastError`, panel error states), window/seek/repeat/gapless/queue rules, retry of a failed `next()`, transient poll-error recovery, double-load guard, `stop()`, button labels/accessible names and every panel control.
+- `scripts/check.js` also validates the crossfade extension: required headers, presence of the native settings APIs and debug API, **no network APIs** (`fetch`, `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource`, `CosmosAsync`), every `scf-*` UI class styled in its `STYLES` block, balanced braces, and that both installers mention `spiceify-crossfade.js`.
 
-**Live-editing in Spotify:** edit the files in this repo, then re-run `./install.sh` (or symlink `custom-app/` to `~/.config/spicetify/CustomApps/spiceify-stats` and copy the extension), run `spicetify apply`, and restart Spotify. For quick logic debugging, open Spotify DevTools and use `SpicetifyStats.getState()`, `SpicetifyStats.getTodayPlays()`, `SpicetifyStats.refresh()`, `SpicetifyStats.stop()`.
+**Live-editing in Spotify:** edit the files in this repo, then re-run `./install.sh` (or symlink `custom-app/` to `~/.config/spicetify/CustomApps/spiceify-stats` and copy the extensions), run `spicetify apply`, and restart Spotify. For quick logic debugging, open Spotify DevTools and use `SpicetifyStats.getState()`, `SpicetifyStats.getTodayPlays()`, `SpicetifyStats.refresh()`, `SpicetifyStats.stop()`, or for crossfade: `SpicetifyCrossfade.getState()`, `SpicetifyCrossfade.checkNow()`, `SpicetifyCrossfade.openPanel()`, `SpicetifyCrossfade.stop()`.
 
 To add UI code, remember: no JSX, use `Spicetify.React.createElement` (aliased to `h` in `index.js`), and list any new JS file in `custom-app/manifest.json → subfiles` before `App.js`.
 
@@ -317,6 +410,10 @@ To add UI code, remember: no JSX, use `Spicetify.React.createElement` (aliased t
 | **Plays aren't increasing** | A play needs ~30 seconds of actual playback (pauses and seeks don't count). Ads, podcasts and videos are ignored on purpose. Check `SpicetifyStats.getState()` in DevTools. |
 | **Stats disappeared** | They live in Spotify's local storage for this app. If you cleared Spotify's app data/reinstalled with a wiped profile they're gone — restore from an Export JSON on the Data tab. |
 | **Custom app shows old code** | Run `spicetify apply` again (it rebuilds `xpui/spicetify-routes-spiceify-stats.js` from `CustomApps/spiceify-stats`). |
+| **No Spiceify Crossfade button in the playbar** | Check `spiceify-crossfade.js` is in `Extensions/`, registered via `spicetify config extensions spiceify-crossfade.js`, applied, and Spotify fully restarted. The button retries for ~20 s after launch. |
+| **Crossfade panel says native settings aren't available** | Your Spotify build doesn't expose the native crossfade playback settings — update Spotify/Spicetify. `await SpicetifyCrossfade.getState()` shows `native.available`. |
+| **Crossfade is on but songs don't overlap** | Confirm Spotify → Settings → Playback → **Crossfade songs** is on (the panel status line should say *Native crossfade is active*), **Start blending early** is on, and the songs aren't consecutive tracks from the same album (smart gapless). |
+| **Crossfade status says it was turned off elsewhere** | Spotify's native toggle was flipped (e.g. from Settings or your phone). Toggle crossfade off and on in the panel to re-apply your options. |
 | **`spicetify: command not found`** | Install the Spicetify CLI first: <https://spicetify.app/docs/getting-started>. On Windows use PowerShell and make sure `spicetify` is on `PATH`. |
 
 ---
@@ -339,7 +436,22 @@ Remove-Item -Force "$env:APPDATA\spicetify\Extensions\spiceify-stats.js"
 Remove-Item -Recurse -Force "$env:APPDATA\spicetify\CustomApps\spiceify-stats"
 ```
 
-To also delete the recorded statistics, clear the `spiceify:stats:v1` key from Spotify's localStorage (or use the **Reset all stats** button before uninstalling).
+To also remove Spiceify Crossfade:
+
+```bash
+spicetify config extensions spiceify-crossfade.js-
+spicetify apply
+rm -f ~/.config/spicetify/Extensions/spiceify-crossfade.js
+```
+
+```powershell
+# Windows (PowerShell)
+spicetify config extensions spiceify-crossfade.js-
+spicetify apply
+Remove-Item -Force "$env:APPDATA\spicetify\Extensions\spiceify-crossfade.js"
+```
+
+Uninstalling the extension doesn't change Spotify's native crossfade setting — turn **Crossfade songs** off in Spotify Settings if you don't want it left on. To delete saved options too, clear the `spiceify:crossfade:v1` key from Spotify's localStorage. To also delete the recorded statistics, clear the `spiceify:stats:v1` key from Spotify's localStorage (or use the **Reset all stats** button before uninstalling).
 
 ---
 
@@ -351,6 +463,9 @@ To also delete the recorded statistics, clear the `spiceify:stats:v1` key from S
 - [ ] Optional thresholds in a settings panel
 - [ ] Playlist-level statistics
 - [x] Publish to the Spicetify Marketplace — live at [kvinixy-design67/spiceify-stats](https://github.com/kvinixy-design67/spiceify-stats) with the `spicetify-apps` and `spicetify-extensions` topics (see [Publishing to the Spicetify Marketplace](#publishing-to-the-spicetify-marketplace))
+- [x] Spiceify Crossfade v1.0.0 — native crossfade control, Apple Music-style early blend, smart gapless albums, playbar panel
+- [ ] Crossfade: per-context profiles (e.g. different length for playlists vs. albums)
+- [ ] Crossfade: optional keyboard shortcut and profile-menu quick toggle
 
 Ideas and PRs are welcome.
 
@@ -363,19 +478,21 @@ Spicetify Marketplace has **no submission form or pull request** for apps, exten
 | File | Purpose |
 | --- | --- |
 | `manifest.json` (repo root) | Marketplace listing metadata. **Not** the same as `custom-app/manifest.json`, which is the runtime manifest Spicetify uses when the app is installed. |
-| `preview.png` | Card image, rendered from the real dashboard with demo data — replace it with your own screenshot if you like. |
+| `preview.png` | Stats card image, rendered from the real dashboard with demo data — replace it with your own screenshot if you like. |
+| `crossfade/preview.png` | Crossfade card image (overlap concept, panel and playbar button). |
 
-The root manifest has two entries:
+The root manifest has three entries:
 
 - **“Spiceify Stats”** — has no `main`, so Marketplace treats it as a **custom app** and shows it in the **Apps** tab. Marketplace doesn't auto-install custom apps yet: the card's GitHub button opens this repo, where users follow the [installation steps](#installation).
 - **“Spiceify Stats Listener”** — has `main: "extension/spiceify-stats.js"`, so it also appears in the **Extensions** tab with a one-click *Install* button (Marketplace loads the script from jsDelivr and enables it at runtime). The listener only records data, so Extensions-tab users still install the dashboard app from this repo.
+- **“Spiceify Crossfade”** — has `main: "crossfade/spiceify-crossfade.js"`, appearing in the **Extensions** tab as a standalone one-click install. Its full documentation is `crossfade/README.md`.
 
 ### Listing checklist
 
 1. **Public GitHub repository** (default branch `main`) — live at [github.com/kvinixy-design67/spiceify-stats](https://github.com/kvinixy-design67/spiceify-stats).
 2. **Repository topics** — set from the repo page → **About** (gear icon) → **Topics**:
    - `spicetify-apps` → shows the dashboard in **Marketplace → Apps**
-   - `spicetify-extensions` → shows the background listener in **Marketplace → Extensions**
+   - `spicetify-extensions` → shows the extension entries (**Spiceify Stats Listener** and **Spiceify Crossfade**) in **Marketplace → Extensions**
 
    Topics are lowercase, one per entry. If you only want the Apps-tab card, `spicetify-apps` alone is enough (the second manifest entry is then simply ignored).
 3. **Wait for GitHub search to index the repo** (usually a few minutes), then open Marketplace → **Apps** (or **Extensions**) and sort by **Newest** or **Last Updated** — new repos with few stars rank low under the default *Stars* sort. Sorting A–Z or searching “Spiceify” also finds it. If Marketplace cached an empty list, restart Spotify.

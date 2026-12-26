@@ -28,8 +28,8 @@ jobs:
       - name: Install dev dependencies (react / react-dom for render tests)
         run: npm install --no-audit --no-fund
 
-      - name: Static checks (JSON, syntax, manifest, Spicetify bundle, CSS classes)
+      - name: Static checks (JSON, syntax, crossfade extension, manifest, Spicetify bundle, CSS classes, installers)
         run: npm run check
 
-      - name: Run tests (counting engine + dashboard render smoke tests)
+      - name: Run tests (counting engine + crossfade engine + dashboard render smoke tests)
         run: npm test
