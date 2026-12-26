@@ -380,7 +380,7 @@ The root manifest has two entries:
    Topics are lowercase, one per entry. If you only want the Apps-tab card, `spicetify-apps` alone is enough (the second manifest entry is then simply ignored).
 3. **Wait for GitHub search to index the repo** (usually a few minutes), then open Marketplace → **Apps** (or **Extensions**) and sort by **Newest** or **Last Updated** — new repos with few stars rank low under the default *Stars* sort. Sorting A–Z or searching “Spiceify” also finds it. If Marketplace cached an empty list, restart Spotify.
 
-To publish a fork under your own account, replace the owner in `manifest.json` paths as needed, set the same two topics on the fork, and keep `preview.png`, `README.md` and `extension/spiceify-stats.js` at the paths the manifest references.
+To publish a fork under your own account, set the same two topics on the fork — the manifest paths are relative, so the listing works as-is (you may want to point the README clone links and `package.json` repository URL at your own handle).
 
 ### Notes
 
