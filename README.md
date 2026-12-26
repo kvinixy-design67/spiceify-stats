@@ -350,7 +350,7 @@ To also delete the recorded statistics, clear the `spiceify:stats:v1` key from S
 - [ ] Shareable Wrapped card image export
 - [ ] Optional thresholds in a settings panel
 - [ ] Playlist-level statistics
-- [ ] Publish to the Spicetify Marketplace (listing files are ready — see [Publishing to the Spicetify Marketplace](#publishing-to-the-spicetify-marketplace))
+- [x] Publish to the Spicetify Marketplace — live at [kvinixy-design67/spiceify-stats](https://github.com/kvinixy-design67/spiceify-stats) with the `spicetify-apps` and `spicetify-extensions` topics (see [Publishing to the Spicetify Marketplace](#publishing-to-the-spicetify-marketplace))
 
 Ideas and PRs are welcome.
 
