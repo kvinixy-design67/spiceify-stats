@@ -5,7 +5,8 @@
  *  - validates JSON files
  *  - syntax-checks every JS file with `node --check`
  *  - validates the standalone crossfade extension (headers, native
- *    SettingsAPI usage, no network calls, scf-* classes styled)
+ *    SettingsAPI usage, account-tier detection, no track-skipping APIs,
+ *    no network calls, scf-* classes styled)
  *  - validates the custom app manifest (required keys, subfiles exist)
  *  - validates the Marketplace listing manifest (root manifest.json) and
  *    that its preview / readme / main files exist
@@ -108,12 +109,19 @@ try {
     "setValue",
     "SpicetifyCrossfade",
     "spiceify:crossfade:v1",
-    "PlayerAPI",
-    "getQueue"
+    "initialProductState"
   ]) {
     if (src.includes(token)) ok("crossfade references " + token);
     else fail("crossfade source no longer references " + token);
   }
+
+  // Regression guard: the extension controls Spotify's native crossfade
+  // setting only. It must never skip tracks early to fake an overlap, and it
+  // does not need to watch playback at all.
+  const skipRe = /\bPlayer\.next\s*\(|\bskipToNext\b|\bskipNext\b|\bearlyBlend\b|\bsmartGapless\b|\bsetInterval\b/g;
+  const skipHits = [...src.matchAll(skipRe)].map((m) => m[0]);
+  if (!skipHits.length) ok("crossfade never skips tracks, never calls Player.next() and does not poll playback");
+  else fail("crossfade must not use skip/polling mechanisms — found: " + [...new Set(skipHits)].join(", "));
 
   // The extension must stay local-only: no network APIs anywhere in its code.
   const networkRe = /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|CosmosAsync)\b/g;

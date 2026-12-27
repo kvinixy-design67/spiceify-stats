@@ -2,7 +2,7 @@
   "name": "spiceify-stats",
   "version": "1.1.0",
   "private": true,
-  "description": "Spicetify extensions for the official Spotify desktop client: Spiceify Stats (listening statistics listener + Wrapped-style dashboard custom app) and Spiceify Crossfade (Apple Music-style overlapping crossfade transitions).",
+  "description": "Spicetify extensions for the official Spotify desktop client: Spiceify Stats (listening statistics listener + Wrapped-style dashboard custom app) and Spiceify Crossfade (native Spotify crossfade control with honest account-tier status).",
   "license": "MIT",
   "repository": {
     "type": "git",

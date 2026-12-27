@@ -100,7 +100,7 @@ if [[ "$INSTALL_STATS" == "1" ]]; then
   echo "  - Spiceify Stats: click \"Spiceify Stats\" in the left sidebar; plays count automatically after 30s (or 50% of short tracks)."
 fi
 if [[ "$INSTALL_CROSSFADE" == "1" ]]; then
-  echo "  - Spiceify Crossfade: click the crossfade button in the playbar (right side) to pick overlap length and options."
+  echo "  - Spiceify Crossfade: click the crossfade button in the playbar (right side) to turn Spotify's native crossfade on/off and set its 1–12 s length."
 fi
 echo "  - If Spotify was already open, quit and reopen it to load the changes."
 echo

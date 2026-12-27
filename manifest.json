@@ -16,10 +16,10 @@
   },
   {
     "name": "Spiceify Crossfade",
-    "description": "Apple Music-style transitions for Spotify desktop: real overlapping crossfades using Spotify's native crossfade engine, with 1–12s overlap, early blending and gapless albums.",
+    "description": "Native crossfade control for Spotify desktop: sets Spotify's own account-level crossfade (on/off, 1–12 s length) from the playbar, shows honest Spotify Free/Premium status, and never skips tracks.",
     "preview": "crossfade/preview.png",
     "main": "crossfade/spiceify-crossfade.js",
     "readme": "crossfade/README.md",
-    "tags": ["crossfade", "transitions", "smooth-transitions", "playback"]
+    "tags": ["crossfade", "transitions", "native-crossfade", "playback"]
   }
 ]

@@ -1,26 +1,27 @@
 // NAME: Spiceify Crossfade
 // AUTHOR: Spiceify Stats
-// VERSION: 1.0.0
-// DESCRIPTION: Apple Music-style crossfade transitions for the Spotify desktop client, powered by Spotify's native crossfade engine.
+// VERSION: 1.1.0
+// DESCRIPTION: Controls Spotify's native crossfade setting (on/off, 1–12 s) from the playbar, with honest account-tier status and no track skipping.
 
 /**
  * Spiceify Crossfade — a standalone Spicetify extension.
  *
  * Spotify desktop (1.3+) ships a native crossfade engine with the same
  * account-level setting as the mobile app (`audio.crossfade_v2` +
- * `audio.crossfade.time_v2`, exposed to the UI through the SettingsAPI
+ * `audio.crossfade.time_v2`, exposed through the SettingsAPI
  * "PlaybackSettings" objects `playback.audioCrossfade` / `.audioCrossfadeMs`).
  *
  * This extension:
- *   1. Controls that native engine: on/off + overlap length (1–12 s),
+ *   1. Controls that native setting: on/off + overlap length (1–12 s),
  *      writing through `Spicetify.Platform.SettingsAPI.playback` (the same
  *      setters Settings → Playback uses), not a volume hack.
- *   2. Adds Apple Music-style early blending: a few seconds before a song
- *      ends it calls `Spicetify.Player.next()`, so Spotify's native engine
- *      mixes the outgoing song with the incoming one. This is what produces
- *      the actual overlap on desktop.
- *   3. Keeps albums gapless: when the next queued song is on the same album,
- *      the early blend is skipped so concept albums play seamlessly.
+ *   2. Never touches playback: no skips, no early next() call, no polling.
+ *      Every song plays to its natural end; Spotify's own engine handles any
+ *      blend at the track boundary — when it engages for your account.
+ *   3. Reads the account product from `Spicetify.Platform.initialProductState`
+ *      and reports it honestly: on a Spotify Free account the desktop engine
+ *      does not overlap tracks, so the panel and the playbar say so instead
+ *      of pretending a crossfade will be audible.
  *   4. Offers a playbar button + panel for everything, persisted in
  *      localStorage under `spiceify:crossfade:v1`.
  *
@@ -30,16 +31,11 @@
 (function SpiceifyCrossfade() {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const STORAGE_KEY = "spiceify:crossfade:v1";
   const MIN_SEC = 1;
   const MAX_SEC = 12;
   const DEFAULT_SEC = 5;
-  const POLL_MS = 200;
-  const SEEK_BACKWARD_MS = 1200;
-  const SEEK_FORWARD_SLACK_MS = 1500;
-  const WINDOW_SLACK_MS = 500;
-  const TRACK_URI_RE = /^spotify:(?:track|local):/;
   const STYLE_ID = "spiceify-crossfade-styles";
 
   const W = typeof window !== "undefined" ? window : globalThis;
@@ -65,11 +61,10 @@
 
   function scfNormalizeOptions(raw) {
     const r = raw && typeof raw === "object" ? raw : {};
+    // Only known options are kept; keys saved by older versions are dropped.
     return {
       enabled: typeof r.enabled === "boolean" ? r.enabled : true,
       durationSec: scfClampDurationStrict(r.durationSec, DEFAULT_SEC),
-      earlyBlend: typeof r.earlyBlend === "boolean" ? r.earlyBlend : true,
-      smartGapless: typeof r.smartGapless === "boolean" ? r.smartGapless : true,
     };
   }
 
@@ -80,25 +75,26 @@
     return scfClampDuration(n / 1000, fb);
   }
 
-  function scfIsTrackUri(uri) {
-    return typeof uri === "string" && TRACK_URI_RE.test(uri);
-  }
-
-  function scfAlbumUriOfItem(item) {
-    if (!item || typeof item !== "object") return "";
-    if (item.album && typeof item.album.uri === "string") return item.album.uri;
-    if (item.metadata && typeof item.metadata.album_uri === "string") return item.metadata.album_uri;
-    return "";
-  }
-
-  function scfAlbumUriOfQueued(next) {
-    if (!next || typeof next !== "object") return "";
-    if (next.contextTrack && next.contextTrack.metadata && typeof next.contextTrack.metadata.album_uri === "string") {
-      return next.contextTrack.metadata.album_uri;
+  /**
+   * Classify the Spotify account tier from `Platform.initialProductState`.
+   * Only a product we positively recognize as Free is flagged as restricted;
+   * anything else stays "unknown" so the UI never claims a limitation it
+   * can't actually see.
+   */
+  function scfAccountInfo(productState) {
+    const ps = productState && typeof productState === "object" ? productState : null;
+    if (!ps) return { known: false, product: "", tier: "unknown", restricted: false };
+    const rawProduct = typeof ps.product === "string" ? ps.product : "";
+    const product = rawProduct.trim().toLowerCase();
+    const finRaw = typeof ps["financial-product"] === "string" ? ps["financial-product"] : "";
+    const fin = finRaw.trim().toLowerCase();
+    let tier = "unknown";
+    if (product === "free" || product.indexOf("free-") === 0 || product.indexOf("free_") === 0 || /(^|[,:\s])pr:free\b/.test(fin)) {
+      tier = "free";
+    } else if (product.indexOf("premium") === 0 || /(^|[,:\s])pr:premium\b/.test(fin)) {
+      tier = "premium";
     }
-    if (next.album && typeof next.album.uri === "string") return next.album.uri;
-    if (next.metadata && typeof next.metadata.album_uri === "string") return next.metadata.album_uri;
-    return "";
+    return { known: true, product: product, tier: tier, restricted: tier === "free" };
   }
 
   // ───────────────────────────────────────────────────────────────────────
@@ -173,6 +169,10 @@
     // True on a first run where the native settings weren't readable yet at
     // startup: keep the adopted duration open until the retry can read it.
     pendingAdopt: false,
+    // True when a settings write was owed while the native settings weren't
+    // available yet (e.g. restored options at startup). A read that sees the
+    // settings appear early must not make the startup retry skip that write.
+    pendingApply: false,
     options: scfNormalizeOptions(null),
     native: {
       available: false,
@@ -183,17 +183,13 @@
       // "read" | "write" | null — which operation produced lastError.
       errorSource: null,
     },
-    track: null,
+    account: { known: false, product: "", tier: "unknown", restricted: false },
     lastResult: "idle",
-    lastAction: null,
     lastAppliedAt: 0,
-    listening: false,
     nextBtn: null,
     panel: null,
   };
 
-  let pollTimer = null;
-  let progressHandler = null;
   // Reads and writes to the native settings are asynchronous and can overlap
   // (e.g. a settings read while a toggle is still being written). Every local
   // write bumps nativeEpoch, and a read whose epoch is stale is discarded so an
@@ -203,8 +199,54 @@
   let writeChain = Promise.resolve();
 
   // ───────────────────────────────────────────────────────────────────────
-  // Native playback settings (the same objects Settings → Playback uses)
+  // Account tier (read-only, from Spicetify.Platform.initialProductState)
   // ───────────────────────────────────────────────────────────────────────
+
+  function readAccountState() {
+    try {
+      const platform = Spicetify.Platform;
+      return scfAccountInfo(platform && platform.initialProductState);
+    } catch (e) {
+      return scfAccountInfo(null);
+    }
+  }
+
+  function refreshAccount() {
+    const before = rt.account;
+    const info = readAccountState();
+    rt.account = info;
+    if (before.tier !== info.tier || before.restricted !== info.restricted) {
+      if (info.restricted) {
+        log(
+          "Spotify account is Free — the native crossfade engine does not overlap songs on Free accounts; settings are still saved to the account, and Spiceify never skips tracks"
+        );
+      } else if (info.tier === "premium") {
+        log("Spotify account is Premium — native crossfade can engage at the end of each track");
+      }
+      updatePlaybarButton();
+    }
+    return rt.account;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Outcome + native playback settings (the same objects Settings → Playback uses)
+  // ───────────────────────────────────────────────────────────────────────
+
+  function computeOutcome() {
+    refreshAccount();
+    if (rt.stopped) return "stopped";
+    if (!rt.ready) return "not-ready";
+    if (!rt.options.enabled) return "disabled";
+    if (!rt.native.available) return "native-unavailable";
+    if (rt.native.crossfade !== true) return "native-off";
+    if (rt.account.restricted) return "account-free";
+    return "active";
+  }
+
+  function checkNow() {
+    rt.lastResult = computeOutcome();
+    return rt.lastResult;
+  }
 
   function scfPlaybackSettings() {
     try {
@@ -246,6 +288,7 @@
     const pb = scfPlaybackSettings();
     if (!pb) {
       markUnavailable();
+      updatePlaybarButton();
       return rt.native;
     }
     const epoch = nativeEpoch;
@@ -259,6 +302,7 @@
       // A successful read clears a previous read error, but never hides a
       // failed write (the panel keeps showing it until a write succeeds).
       if (rt.native.errorSource === "read") clearNativeError();
+      updatePlaybarButton();
     } catch (e) {
       if (nativeEpoch !== epoch) return rt.native;
       rt.native.errorSource = "read";
@@ -272,8 +316,10 @@
     const pb = scfPlaybackSettings();
     if (!pb) {
       markUnavailable();
+      rt.pendingApply = true;
       updatePlaybarButton();
       syncPanel();
+      checkNow();
       return false;
     }
     const epoch = ++nativeEpoch;
@@ -294,6 +340,7 @@
         rt.native.crossfade = false;
       }
       clearNativeError();
+      rt.pendingApply = false;
       rt.lastAppliedAt = Date.now();
       log("native crossfade " + (enabled ? "on" : "off") + (enabled ? " @ " + targetMs + "ms" : ""));
     } catch (e) {
@@ -302,10 +349,12 @@
       log("could not apply native crossfade settings", e);
       updatePlaybarButton();
       syncPanel();
+      checkNow();
       return false;
     }
     updatePlaybarButton();
     syncPanel();
+    checkNow();
     return true;
   }
 
@@ -319,8 +368,9 @@
   }
 
   function retryNative(tries) {
-    if (rt.native.available && !rt.pendingAdopt) return;
+    if (rt.native.available && !rt.pendingAdopt && !rt.pendingApply) return;
     if (rt.stopped || typeof setTimeout !== "function" || tries > 20) {
+      rt.pendingApply = false;
       if (rt.pendingAdopt) {
         rt.pendingAdopt = false;
         if (!rt.stopped) saveOptions(); // persist default options even without a native engine
@@ -329,7 +379,7 @@
     }
     setTimeout(async () => {
       if (rt.stopped) return;
-      if (rt.native.available && !rt.pendingAdopt) return;
+      if (rt.native.available && !rt.pendingAdopt && !rt.pendingApply) return;
       const n = await syncNative();
       if (n.available) {
         if (rt.pendingAdopt) {
@@ -339,10 +389,12 @@
           rt.options.durationSec = scfMsToSec(n.durationMs, rt.options.durationSec);
           saveOptions();
         }
+        rt.pendingApply = false;
         if (rt.options.enabled) await applyNative();
         else {
           updatePlaybarButton();
           syncPanel();
+          checkNow();
         }
       } else {
         retryNative(tries + 1);
@@ -360,20 +412,15 @@
         v: 1,
         enabled: rt.options.enabled,
         durationSec: rt.options.durationSec,
-        earlyBlend: rt.options.earlyBlend,
-        smartGapless: rt.options.smartGapless,
       })
     );
   }
 
   async function setOptions(patch) {
-    const merged = {};
-    const keys = ["enabled", "durationSec", "earlyBlend", "smartGapless"];
-    for (let i = 0; i < keys.length; i++) merged[keys[i]] = rt.options[keys[i]];
+    const merged = { enabled: rt.options.enabled, durationSec: rt.options.durationSec };
     if (patch && typeof patch === "object") {
-      for (let i = 0; i < keys.length; i++) {
-        if (Object.prototype.hasOwnProperty.call(patch, keys[i])) merged[keys[i]] = patch[keys[i]];
-      }
+      if (Object.prototype.hasOwnProperty.call(patch, "enabled")) merged.enabled = patch.enabled;
+      if (Object.prototype.hasOwnProperty.call(patch, "durationSec")) merged.durationSec = patch.durationSec;
     }
     rt.pendingAdopt = false; // an explicit choice always wins over adoption
     rt.options = scfNormalizeOptions(merged);
@@ -382,222 +429,8 @@
     return Object.assign({}, rt.options);
   }
 
-  // ───────────────────────────────────────────────────────────────────────
-  // Transition engine
-  // ───────────────────────────────────────────────────────────────────────
-
-  function currentItem() {
-    try {
-      return (Spicetify.Player && Spicetify.Player.data && Spicetify.Player.data.item) || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /**
-   * What Spotify will play after the current item, using the client's own
-   * queue: user-queued tracks come first, then the context's next items.
-   * (`PlayerAPI.getQueue()` -> `{ current, queued, nextUp }`, Spotify 1.3+.)
-   */
-  function queueState() {
-    try {
-      const PA = Spicetify.Platform && Spicetify.Platform.PlayerAPI;
-      let q = null;
-      if (PA && typeof PA.getQueue === "function") q = PA.getQueue();
-      else if (PA && PA._queue && PA._queue._queueState) q = PA._queue._queueState;
-      if (q && (Array.isArray(q.queued) || Array.isArray(q.nextUp))) {
-        const queued = Array.isArray(q.queued) ? q.queued : [];
-        const nextUp = Array.isArray(q.nextUp) ? q.nextUp : [];
-        return { known: true, next: queued[0] || nextUp[0] || null };
-      }
-      if (Spicetify.Queue && Array.isArray(Spicetify.Queue.nextTracks)) {
-        return { known: true, next: Spicetify.Queue.nextTracks.length ? Spicetify.Queue.nextTracks[0] : null };
-      }
-    } catch (e) {
-      /* ignore */
-    }
-    return { known: false, next: null };
-  }
-
-  function repeatMode() {
-    try {
-      return typeof Spicetify.Player.getRepeat === "function" ? Spicetify.Player.getRepeat() : 0;
-    } catch (e) {
-      return 0;
-    }
-  }
-
-  function resetTrackProgress() {
-    if (rt.track) {
-      rt.track.prevProgress = null;
-      rt.track.prevAt = 0;
-    }
-  }
-
-  /**
-   * One transition-engine evaluation. Safe to call as often as we like;
-   * returns a short reason string (also stored in rt.lastResult).
-   *
-   * @param {number} [now] epoch ms (injectable for tests)
-   */
-  function checkTransition(now) {
-    now = typeof now === "number" ? now : Date.now();
-    if (rt.stopped) return (rt.lastResult = "stopped");
-    if (!rt.ready) return (rt.lastResult = "not-ready");
-    if (!rt.options.enabled) return (rt.lastResult = "disabled");
-    if (!rt.native.available) return (rt.lastResult = "native-unavailable");
-    if (rt.native.crossfade !== true) return (rt.lastResult = "native-off");
-    if (!rt.options.earlyBlend) return (rt.lastResult = "early-blend-off");
-
-    const P = Spicetify.Player;
-    if (!P || typeof P.isPlaying !== "function" || typeof P.next !== "function") return (rt.lastResult = "no-player");
-    if (!P.isPlaying()) {
-      resetTrackProgress();
-      return (rt.lastResult = "paused");
-    }
-
-    const item = currentItem();
-    const uri = item && item.uri;
-    const duration = Number(typeof P.getDuration === "function" ? P.getDuration() : 0) || 0;
-    const progress = Number(typeof P.getProgress === "function" ? P.getProgress() : 0) || 0;
-    if (!scfIsTrackUri(uri) || !(duration > 0)) {
-      rt.track = null;
-      return (rt.lastResult = "unsupported");
-    }
-
-    const windowMs = rt.options.durationSec * 1000;
-    const remaining = duration - progress;
-
-    if (!rt.track || rt.track.uri !== uri) {
-      // First sighting of this track. If playback starts inside the trigger
-      // window (user started/seeked mid-song, or extension just loaded),
-      // don't yank the song out from under them.
-      rt.track = {
-        uri: uri,
-        triggered: false,
-        seekGuard: remaining <= windowMs + WINDOW_SLACK_MS,
-        prevProgress: null,
-        prevAt: 0,
-      };
-    }
-    const t = rt.track;
-
-    // Detect scrubbing/seeks: natural playback grows with wall time.
-    if (t.prevProgress !== null && t.prevAt) {
-      const dp = progress - t.prevProgress;
-      const dt = Math.max(0, now - t.prevAt);
-      const jumpedBack = dp < -SEEK_BACKWARD_MS;
-      const jumpedForward = dp > dt + SEEK_FORWARD_SLACK_MS;
-      if (jumpedBack || jumpedForward) {
-        // Landing inside the last window = user wants to hear that part;
-        // seeking back out of it re-arms the transition.
-        t.seekGuard = remaining <= windowMs + WINDOW_SLACK_MS;
-        // Replaying from earlier in the same song should blend again too.
-        if (jumpedBack && remaining > windowMs + WINDOW_SLACK_MS) t.triggered = false;
-      }
-    }
-    t.prevProgress = progress;
-    t.prevAt = now;
-
-    if (t.triggered) return (rt.lastResult = "already-handled");
-    if (t.seekGuard) return (rt.lastResult = "seek-guard");
-    if (duration < windowMs * 2) {
-      t.triggered = true; // too short to blend sensibly (e.g. interludes, stingers)
-      return (rt.lastResult = "too-short");
-    }
-    if (remaining > windowMs) return (rt.lastResult = "waiting");
-    if (remaining <= 0) return (rt.lastResult = "ended");
-
-    // We are inside the last `durationSec` seconds: decide whether to blend.
-    if (repeatMode() === 2) {
-      // Repeat-one: skipping would break the loop; let Spotify's native
-      // crossfade (or a normal restart) handle it.
-      t.triggered = true;
-      return (rt.lastResult = "repeat-one");
-    }
-
-    const q = queueState();
-    if (q.known && !q.next) {
-      // End of the queue: next() could stop playback; let the song finish.
-      t.triggered = true;
-      return (rt.lastResult = "no-next");
-    }
-    if (q.next && rt.options.smartGapless) {
-      const curAlbum = scfAlbumUriOfItem(item);
-      const nextAlbum = scfAlbumUriOfQueued(q.next);
-      if (curAlbum && nextAlbum && curAlbum === nextAlbum) {
-        t.triggered = true;
-        return (rt.lastResult = "gapless-album");
-      }
-    }
-
-    t.triggered = true;
-    try {
-      P.next();
-      rt.lastAction = {
-        type: "early-blend",
-        at: now,
-        uri: uri,
-        remainingMs: Math.round(remaining),
-        durationSec: rt.options.durationSec,
-      };
-      rt.lastResult = "triggered";
-      log("early blend: next() with " + Math.round(remaining) + "ms remaining (" + rt.options.durationSec + "s overlap)");
-    } catch (e) {
-      t.triggered = false; // allow a retry on the next tick
-      rt.lastResult = "next-failed";
-      log("Player.next() failed: " + String((e && e.message) || e));
-    }
-    return rt.lastResult;
-  }
-
-  function startWatching() {
-    if (rt.listening || rt.stopped) return;
-    rt.listening = true;
-    if (typeof setInterval === "function") {
-      pollTimer = setInterval(() => {
-        try {
-          checkTransition(Date.now());
-        } catch (e) {
-          log("poll error", e);
-        }
-      }, POLL_MS);
-    }
-    try {
-      const P = Spicetify.Player;
-      if (P && typeof P.addEventListener === "function") {
-        progressHandler = () => {
-          try {
-            checkTransition(Date.now());
-          } catch (e) {
-            /* ignore */
-          }
-        };
-        P.addEventListener("onprogress", progressHandler);
-      }
-    } catch (e) {
-      log("could not listen to onprogress", e);
-    }
-  }
-
   function stop() {
     rt.stopped = true;
-    if (pollTimer !== null) {
-      try {
-        clearInterval(pollTimer);
-      } catch (e) {
-        /* ignore */
-      }
-      pollTimer = null;
-    }
-    try {
-      const P = Spicetify.Player;
-      if (progressHandler && P && typeof P.removeEventListener === "function") P.removeEventListener("onprogress", progressHandler);
-    } catch (e) {
-      /* ignore */
-    }
-    progressHandler = null;
-    rt.listening = false;
     if (rt.nextBtn && typeof rt.nextBtn.deregister === "function") {
       try {
         rt.nextBtn.deregister();
@@ -622,7 +455,13 @@
   function buttonLabel() {
     if (!rt.options.enabled) return "Spiceify Crossfade — off";
     if (!rt.native.available) return "Spiceify Crossfade — native engine unavailable";
-    return "Spiceify Crossfade — on · " + rt.options.durationSec + " s" + (rt.options.earlyBlend ? "" : " (automatic)");
+    if (rt.native.crossfade !== true) return "Spiceify Crossfade — not applied · open panel";
+    if (rt.account.restricted) return "Spiceify Crossfade — on · " + rt.options.durationSec + " s · Spotify Free won't overlap";
+    return "Spiceify Crossfade — on · " + rt.options.durationSec + " s";
+  }
+
+  function isEffectivelyActive() {
+    return !!(rt.options.enabled && rt.native.available && rt.native.crossfade === true && !rt.account.restricted);
   }
 
   function attachPlaybarButton() {
@@ -630,7 +469,7 @@
     const Btn = typeof Spicetify !== "undefined" && Spicetify.Playbar && Spicetify.Playbar.Button;
     if (!Btn) return false; // playbar not ready yet — caller retries
     try {
-      rt.nextBtn = new Btn(buttonLabel(), ICON_SVG, () => openPanel(), false, rt.options.enabled && rt.native.available, true);
+      rt.nextBtn = new Btn(buttonLabel(), ICON_SVG, () => openPanel(), false, isEffectivelyActive(), true);
       // Spicetify's Button only sets `title` when Tippy isn't available, so
       // give the button an explicit accessible name in every build.
       const el = rt.nextBtn.element;
@@ -651,7 +490,7 @@
     if (!rt.nextBtn) return;
     try {
       rt.nextBtn.label = buttonLabel();
-      rt.nextBtn.active = !!(rt.options.enabled && rt.native.available);
+      rt.nextBtn.active = isEffectivelyActive();
       const el = rt.nextBtn.element;
       if (el && typeof el.setAttribute === "function") el.setAttribute("aria-label", buttonLabel());
     } catch (e) {
@@ -701,6 +540,8 @@
 .scf-status { display: flex; align-items: flex-start; gap: 9px; margin-top: 4px; padding: 11px 13px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); font-size: 12px; line-height: 1.45; color: var(--scf-sub); }
 .scf-status::before { content: ""; flex: 0 0 auto; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--scf-green); box-shadow: 0 0 0 3px rgba(30, 215, 96, 0.16); }
 .scf-status.off::before { background: var(--scf-sub); box-shadow: none; }
+.scf-status.warn { color: #ffd79a; }
+.scf-status.warn::before { background: #f5a623; box-shadow: 0 0 0 3px rgba(245, 166, 35, 0.18); }
 .scf-status.err { color: #ffb4b4; }
 .scf-status.err::before { background: #e91429; box-shadow: 0 0 0 3px rgba(233, 20, 41, 0.18); }
 `;
@@ -731,16 +572,16 @@
     const root = document.createElement("div");
     root.className = "scf-wrap";
     root.innerHTML =
-      '<p class="scf-lead">Blend songs into each other using Spotify\'s native crossfade engine — the same account-level setting the mobile app uses.</p>' +
+      '<p class="scf-lead">Blend songs into each other with Spotify\'s native crossfade engine — the same account-level setting the mobile app uses. Every song plays to its end; Spiceify never skips tracks.</p>' +
       panelRow(
         "enabled",
         "Enable crossfade",
-        "Turn transitions on or off. This writes your Spotify account setting, so it applies on the mobile app too."
+        "Turn native crossfade on or off. This writes your Spotify account setting, so it applies on the mobile app too."
       ) +
       '<div class="scf-section" data-scf-duration-section>' +
       '<div class="scf-row scf-row-top">' +
       '<div class="scf-row-text"><div class="scf-row-title">Transition length</div>' +
-      '<div class="scf-row-sub">How long the two songs overlap while blending into each other.</div></div>' +
+      '<div class="scf-row-sub">How long the two songs overlap when Spotify\'s engine blends them at the track boundary.</div></div>' +
       '<div class="scf-duration"><span data-scf-duration-value>' +
       rt.options.durationSec +
       '</span><span class="scf-duration-unit">s</span></div>' +
@@ -758,16 +599,6 @@
       MAX_SEC +
       " s</span></div>" +
       "</div>" +
-      panelRow(
-        "earlyBlend",
-        "Start blending early",
-        "Apple Music style — start the next song before this one ends so the two overlap. Turn off to let Spotify blend at the natural end of each song instead."
-      ) +
-      panelRow(
-        "smartGapless",
-        "Keep albums gapless",
-        "Consecutive songs from the same album skip the early blend, so albums play seamlessly without a crossfade."
-      ) +
       '<div class="scf-status" data-scf-status><span data-scf-status-text></span></div>';
     return root;
   }
@@ -782,19 +613,17 @@
     if (typeof document === "undefined" || !(Spicetify.PopupModal && typeof Spicetify.PopupModal.display === "function")) return false;
     ensureStyles();
     await syncNative();
+    refreshAccount();
+    checkNow();
     const root = buildPanel();
     const toggles = {
       enabled: root.querySelector('[data-scf-toggle="enabled"]'),
-      earlyBlend: root.querySelector('[data-scf-toggle="earlyBlend"]'),
-      smartGapless: root.querySelector('[data-scf-toggle="smartGapless"]'),
     };
     const els = {
       toggles: toggles,
       range: root.querySelector("[data-scf-duration]"),
       durationValue: root.querySelector("[data-scf-duration-value]"),
       durationSection: root.querySelector("[data-scf-duration-section]"),
-      earlyRow: root.querySelector('[data-scf-row="earlyBlend"]'),
-      gaplessRow: root.querySelector('[data-scf-row="smartGapless"]'),
       status: root.querySelector("[data-scf-status]"),
       statusText: root.querySelector("[data-scf-status-text]"),
     };
@@ -829,13 +658,12 @@
     const els = panel.els;
     const o = rt.options;
     const n = rt.native;
-    const keys = ["enabled", "earlyBlend", "smartGapless"];
-    for (let i = 0; i < keys.length; i++) {
-      const btn = els.toggles[keys[i]];
-      if (!btn) continue;
-      btn.classList.toggle("on", !!o[keys[i]]);
-      btn.setAttribute("aria-checked", String(!!o[keys[i]]));
-      btn.disabled = !n.available;
+    const a = refreshAccount();
+    const toggle = els.toggles.enabled;
+    if (toggle) {
+      toggle.classList.toggle("on", !!o.enabled);
+      toggle.setAttribute("aria-checked", String(!!o.enabled));
+      toggle.disabled = !n.available;
     }
     if (els.durationValue) els.durationValue.textContent = String(o.durationSec);
     if (els.range) {
@@ -850,8 +678,6 @@
       paintRange(els.range, o.durationSec);
     }
     if (els.durationSection) els.durationSection.classList.toggle("scf-muted", !o.enabled);
-    if (els.earlyRow) els.earlyRow.classList.toggle("scf-muted", !o.enabled);
-    if (els.gaplessRow) els.gaplessRow.classList.toggle("scf-muted", !o.enabled);
 
     let text = "";
     let cls = "scf-status";
@@ -868,15 +694,21 @@
         ". Spotify's native crossfade is still " +
         (n.crossfade === true ? "on" : "off") +
         "; toggle crossfade off and on to retry.";
-    } else if (o.enabled && n.crossfade === false) {
+    } else if (o.enabled && n.crossfade !== true) {
       cls += " err";
       text = "Spotify's native crossfade is currently off even though Spiceify Crossfade is enabled. Toggle crossfade off and on to re-apply it.";
+    } else if (o.enabled && a.restricted) {
+      cls += " warn";
+      text =
+        "Spotify Free account — native crossfade is saved (" +
+        o.durationSec +
+        " s), but Spotify's engine doesn't overlap songs on Free accounts, so tracks change at their normal end. Spiceify never skips tracks early.";
     } else if (o.enabled) {
       text =
         "Native crossfade is active · " +
         o.durationSec +
-        " s overlap · " +
-        (o.earlyBlend ? "early blend on" : "Spotify blends at track end") +
+        " s overlap" +
+        (a.tier === "premium" ? " · Spotify Premium" : "") +
         (n.backend ? "" : " · local prefs mode");
     } else {
       cls += " off";
@@ -892,17 +724,19 @@
   // ───────────────────────────────────────────────────────────────────────
 
   async function getState() {
+    refreshAccount();
     await syncNative();
+    checkNow();
     return {
       version: VERSION,
       ready: rt.ready,
       pendingAdopt: rt.pendingAdopt,
+      pendingApply: rt.pendingApply,
       options: Object.assign({}, rt.options),
       native: Object.assign({}, rt.native),
-      track: rt.track ? Object.assign({}, rt.track) : null,
+      account: Object.assign({}, rt.account),
       lastResult: rt.lastResult,
-      lastAction: rt.lastAction ? Object.assign({}, rt.lastAction) : null,
-      windowMs: rt.options.durationSec * 1000,
+      lastAppliedAt: rt.lastAppliedAt,
       logs: debugLog.slice(-12),
     };
   }
@@ -914,7 +748,7 @@
     getState: getState,
     setOptions: (patch) => setOptions(patch),
     applyNative: () => applyNative(),
-    checkNow: () => checkTransition(Date.now()),
+    checkNow: () => checkNow(),
     openPanel: () => openPanel(),
     stop: () => stop(),
     _internals: {
@@ -922,13 +756,12 @@
       scfClampDurationStrict: scfClampDurationStrict,
       scfNormalizeOptions: scfNormalizeOptions,
       scfMsToSec: scfMsToSec,
-      scfIsTrackUri: scfIsTrackUri,
-      scfAlbumUriOfItem: scfAlbumUriOfItem,
-      scfAlbumUriOfQueued: scfAlbumUriOfQueued,
+      scfAccountInfo: scfAccountInfo,
     },
   };
 
   async function init() {
+    refreshAccount();
     let saved = null;
     const raw = readRawOptions();
     if (raw) {
@@ -947,8 +780,6 @@
       rt.options = scfNormalizeOptions({
         enabled: true,
         durationSec: scfMsToSec(native.durationMs, DEFAULT_SEC),
-        earlyBlend: true,
-        smartGapless: true,
       });
     } else {
       // Native settings usually arrive a moment after the extension loads.
@@ -964,6 +795,8 @@
       await applyNative();
     } else {
       updatePlaybarButton();
+      syncPanel();
+      checkNow();
     }
     if (!rt.native.available) {
       log("Spotify native crossfade settings unavailable at startup; will retry");
@@ -971,12 +804,20 @@
     }
     attachPlaybarButtonSoon(0);
     updatePlaybarButton();
-    startWatching();
-    log("ready — " + (rt.options.enabled ? "on" : "off") + ", " + rt.options.durationSec + "s, native=" + rt.native.available);
+    log(
+      "ready — " +
+        (rt.options.enabled ? "on" : "off") +
+        ", " +
+        rt.options.durationSec +
+        "s, native=" +
+        rt.native.available +
+        ", account=" +
+        rt.account.tier
+    );
   }
 
   function canStart() {
-    return typeof Spicetify !== "undefined" && !!Spicetify.Player && !!Spicetify.Platform;
+    return typeof Spicetify !== "undefined" && !!Spicetify.Platform;
   }
 
   function start() {
